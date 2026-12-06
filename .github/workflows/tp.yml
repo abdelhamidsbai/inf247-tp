@@ -1,0 +1,24 @@
+name: Vérifier les TP
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  labs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Vérifier les TP dans le devcontainer
+        uses: devcontainers/ci@v0.3
+        with:
+          push: never
+          runCmd: bash .github/scripts/check-labs.sh

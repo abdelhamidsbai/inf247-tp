@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Le catalogue Hopla Market</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #20271c; background: #f9f7ef; }
+    body { margin: 0; }
+    main { max-width: 62rem; margin: 0 auto; padding: 3rem 1.5rem; }
+    header { border-bottom: 2px solid #d6dac7; padding-bottom: 1.5rem; }
+    h1 { font-family: Georgia, serif; margin: .25rem 0; font-size: clamp(2.2rem, 6vw, 4rem); }
+    .edition { background: #e6edda; display: inline-block; padding: .4rem .8rem; border-radius: .4rem; }
+    ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; }
+    li { background: white; border: 1px solid #d6dac7; padding: 1rem; border-radius: .6rem; }
+    h3 { margin-top: 0; }
+    .price { color: #355127; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p>Hopla Market · Alsace</p>
+      <h1>Le catalogue Hopla Market</h1>
+      <p class="edition">Édition 1 · Boutique</p>
+    </header>
+    <section aria-labelledby="selection">
+      <h2 id="selection">Au rayon aujourd'hui</h2>
+      <ul>
+        <li><h3>Bretzels</h3><p>Un sachet de six.</p><p class="price">4,50 €</p></li>
+        <li><h3>Confiture de quetsches</h3><p>Un pot de 250 g.</p><p class="price">5,20 €</p></li>
+        <li><h3>Jus de pomme d'Alsace</h3><p>Une bouteille d'un litre.</p><p class="price">3,80 €</p></li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>
