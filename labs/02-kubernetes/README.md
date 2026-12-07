@@ -1,100 +1,146 @@
 # TP 2 · Déployer le catalogue sur Kubernetes
 
-Le site tombe aux soldes. Vous mettez le catalogue de Hopla sur Kubernetes et regardez le cluster remplacer un pod.
+Le catalogue de Hopla tombe aux soldes. Vous allez voir comment Kubernetes remet un pod en service.
 
-**55 min** · 15 min avec le formateur, puis 40 min en autonomie.
+**55 min** · 15 min pour le premier déploiement avec le formateur, puis 40 min en autonomie. Lancez les commandes depuis la **racine du dépôt**.
 
-## 1. Créer le cluster et préparer l'image
+## Reprendre dans un Codespace neuf
 
-Depuis la racine du dépôt :
+Si vous avez encore le cluster du TP 1, passez à l’étape 1. Si vous avez dû recréer votre Codespace, exécutez une seule commande :
 
 ```bash
-cd labs/02-kubernetes
-k3d cluster create hopla
-kubectl config current-context
+bash labs/02-kubernetes/recreer-cluster.sh
+```
+
+Le script lance Terraform avec les fichiers du TP 1, vous montre le plan et demande `yes` si une création est nécessaire. Ansible configure ensuite le serveur et l’agent. Vous devez voir `hopla-server` et `hopla-agent` en `Ready`. Passez à l’étape 1.
+
+## 1. Se connecter au cluster et préparer le catalogue
+
+```bash
+export KUBECONFIG="$PWD/labs/01-terraform/kubeconfig.yaml"
 kubectl get nodes
-docker build -t hopla-catalogue:1 ../../app
-k3d image import hopla-catalogue:1 -c hopla
+bash labs/02-kubernetes/preparer-image.sh
 ```
 
-Le contexte doit être `k3d-hopla`, avec un nœud `Ready`. Faites la suite dans ce contexte. Pourquoi doit-on importer l'image dans k3d après l'avoir construite avec Docker ?
+`export` choisit le cluster du TP pour ce terminal. `get nodes` confirme que les deux nœuds sont `Ready`. Le script construit l’édition 1 du catalogue avec Docker, puis importe la même image sur chacun des nœuds K3s. Cherchez une ligne `Import de …` par nœud.
 
-## 2. Déployer et voir la page
+**Question.** Pourquoi faut-il préparer l’image sur les deux nœuds ?
+
+## 2. Créer un pod seul
 
 ```bash
-kubectl apply -f catalogue.yaml
-kubectl rollout status deployment/catalogue --timeout=90s
+kubectl run sonde --image=docker.io/library/hopla-catalogue:1
+kubectl get pods -o wide
+kubectl describe pod sonde
+kubectl logs sonde
+```
+
+- `run` démarre un pod nommé `sonde`. Un **pod** contient un ou plusieurs conteneurs et peut mourir à tout moment.
+- `get pods -o wide` affiche son état et le nœud qui l’héberge. Attendez `1/1 Running`. `1/1` veut dire qu’un conteneur sur un est prêt.
+- `describe` montre les détails. Dans `Events`, les messages `Scheduled` et `Started` indiquent le placement et le démarrage.
+- `logs` affiche le journal du conteneur. Vous devriez y voir des messages de démarrage de nginx.
+
+```bash
+kubectl delete pod sonde
 kubectl get pods
-kubectl get service catalogue
 ```
 
-Attendez un pod `1/1 Running`. Un **pod** contient un ou plusieurs conteneurs et peut mourir à tout moment. Le **Deployment** maintient le bon nombre de pods. Le **Service** leur donne une adresse stable.
+`delete pod` supprime le pod. `get pods` confirme que `sonde` ne revient pas. Dans un cluster neuf, la commande affiche `No resources found in default namespace.`
 
-Dans un deuxième terminal, laissez tourner :
+**Question.** Quel objet a demandé à Kubernetes de recréer ce pod ?
+
+## 3. Créer un Deployment et un Service
 
 ```bash
+kubectl create deployment catalogue --image=docker.io/library/hopla-catalogue:1 --port=80
+kubectl rollout status deployment/catalogue
+kubectl expose deployment catalogue --port=80 --target-port=80
+kubectl get deployment,service catalogue
+```
+
+- `create deployment` demande une copie du catalogue, avec un conteneur qui écoute sur le port 80. Un **Deployment** maintient le bon nombre de pods.
+- `rollout status` attend que le déploiement soit disponible. Cherchez `successfully rolled out`.
+- `expose deployment` crée un **Service**, une adresse stable devant les pods. `--port` est le port du Service. `--target-port` est le port de destination dans le pod.
+- `get deployment,service` affiche les deux objets. Cherchez `1/1` dans la colonne `READY` du Deployment, puis `ClusterIP` et `80/TCP` pour le Service.
+
+```mermaid
+flowchart LR
+    B["Navigateur ou curl<br/>port 8080"] -- "port-forward" --> S["Service catalogue<br/>port 80"]
+    S --> P["Pod catalogue<br/>nginx sur 80"]
+    D["Deployment catalogue"] -- "maintient le nombre de pods" --> P
+```
+
+Dans un deuxième terminal, également à la racine du dépôt :
+
+```bash
+export KUBECONFIG="$PWD/labs/01-terraform/kubeconfig.yaml"
 kubectl port-forward service/catalogue 8080:80
 ```
 
-Ouvrez le port 8080 depuis **Ports**, ou lancez `curl -fsS localhost:8080` dans le premier terminal. Vous voyez « Édition 1 ». Quel objet vous évite de connaître le nom du pod pour ouvrir la page ?
+`port-forward` ouvre un chemin du port 8080 du Codespace vers le port 80 du Service. Attendez `Forwarding from 127.0.0.1:8080 -> 80`, puis ouvrez **Ports › Catalogue Hopla**. Vous devez voir **Édition 1**. Fermez le transfert avec **Ctrl+C** avant l’exercice suivant.
 
-## 3. Passer à trois
+**Question.** Quel objet garde la même adresse quand le nom d’un pod change ?
+
+## 4. Passer à trois réplicas et observer un remplacement
 
 ```bash
 kubectl scale deployment catalogue --replicas=3
+kubectl get pods -o wide -w
+```
+
+`scale` demande trois réplicas, soit trois copies du catalogue. `-w` affiche les changements au fil de l’eau. Attendez trois pods `1/1 Running`. La colonne `NODE` vous dit sur quel nœud tourne chaque pod. Quittez le suivi avec **Ctrl+C**.
+
+Relevez le nom d’un pod `catalogue-…`, puis remplacez `NOM_DU_POD` ci-dessous par ce nom :
+
+```bash
+kubectl delete pod NOM_DU_POD
 kubectl get pods -w
 ```
 
-Attendez trois pods `1/1 Running`, puis sortez du suivi avec **Ctrl+C**. Quel objet garde en mémoire le nombre demandé ?
+Le Deployment ramène le nombre de pods prêts à trois. Un nom a changé. Sortez du suivi avec **Ctrl+C**.
 
-## 4. Voir un pod revenir
+**Question.** Pourquoi le pod `sonde` est-il resté supprimé alors que ce pod a été remplacé ?
 
-```bash
-kubectl get pods
-```
-
-Copiez le nom d'un pod `catalogue-…` à la place de `<nom>` :
-
-```text
-kubectl delete pod <nom>
-kubectl get pods -w
-```
-
-Un nouveau nom apparaît et vous retrouvez trois pods prêts. Sortez du suivi avec **Ctrl+C**. Qu'est-ce que le Deployment a gardé, et qu'est-ce qui a changé ?
-
-## 5. Nettoyer
-
-Si vous voulez faire le bonus, attendez avant de nettoyer. Arrêtez le transfert de port avec **Ctrl+C**, puis lancez :
+## 5. Retrouver la même configuration dans Git
 
 ```bash
-k3d cluster delete hopla
-k3d cluster list
+cat labs/02-kubernetes/catalogue.yaml
+kubectl delete deployment,service catalogue
+kubectl apply -f labs/02-kubernetes/catalogue.yaml
+kubectl rollout status deployment/catalogue
+kubectl get deployment catalogue
 ```
 
-Le cluster `hopla` disparaît de la liste. En fin de séance, arrêtez aussi votre Codespace.
+`cat` affiche le manifeste. Repérez `replicas: 3`, l’image et le sélecteur qui relie le Service aux pods. `delete` retire les deux objets créés à la main. `apply -f` les recrée à partir du fichier. Après le déploiement, cherchez `3/3` dans `READY`.
+
+```mermaid
+flowchart LR
+    I["Commandes impératives<br/>create, expose, scale"] --> K["API Kubernetes"]
+    Y["État souhaité dans le YAML"] -- "kubectl apply" --> K
+    K --> C["Deployment et Service"]
+```
+
+**Question.** Si un collègue veut savoir combien de réplicas il faut déployer, où peut-il lire cette décision ?
+
+Gardez le cluster pour le TP 3. Le catalogue GitOps sera déployé dans un espace séparé.
 
 ## Si ça bloque
 
-- **Le cluster ne démarre pas** : vérifiez `docker info`. Si `hopla` existe déjà et que vous voulez repartir de zéro, faites `k3d cluster delete hopla` puis relancez l'étape 1.
-- **Le pod affiche `ErrImageNeverPull`** : refaites `k3d image import hopla-catalogue:1 -c hopla` et vérifiez le tag.
-- **Le port 8080 est pris** : arrêtez le transfert précédent ou nettoyez le TP Terraform. À défaut, utilisez `kubectl port-forward service/catalogue 8081:80` et ouvrez le port 8081.
-- **Le terminal du transfert se ferme** : le transfert est attaché à un pod. Relancez-le si ce pod a été remplacé.
-- **Le Codespace ne démarre pas** : travaillez en binôme.
+| Problème | À vérifier |
+| --- | --- |
+| Le Codespace a été recréé | Lancez `bash labs/02-kubernetes/recreer-cluster.sh`. |
+| `ImagePullBackOff` | Relancez `bash labs/02-kubernetes/preparer-image.sh` et vérifiez que l’image a été importée sur les deux nœuds. |
+| Le port 8080 est pris | Arrêtez l’ancien transfert avec **Ctrl+C**, ou transférez `8081:80`. |
+| Le transfert se coupe | Il pointe vers un pod. Relancez-le si ce pod a été remplacé. |
 
-## Bonus · Déployer l'édition 2
-
-Gardez trois réplicas. Construisez puis importez la nouvelle image :
-
-```bash
-docker build --build-arg CATALOGUE_VERSION=2 -t hopla-catalogue:2 ../../app
-k3d image import hopla-catalogue:2 -c hopla
-```
-
-Dans un terminal, laissez tourner `kubectl get pods -w`. Dans un autre :
+## Bonus · Passer à l’édition 2
 
 ```bash
-kubectl set image deployment/catalogue catalogue=hopla-catalogue:2
-kubectl rollout status deployment/catalogue --timeout=90s
+bash labs/02-kubernetes/preparer-image.sh 2
+kubectl set image deployment/catalogue catalogue=docker.io/library/hopla-catalogue:2
+kubectl rollout status deployment/catalogue
 ```
 
-Les pods sont remplacés progressivement. Le Deployment attend qu'un nouveau pod soit prêt avant d'en retirer un ancien. Relancez le transfert du Service et rechargez la page : elle affiche « Édition 2 ». Pourquoi le transfert vers un pod peut-il s'interrompre alors que le Service a encore des pods prêts ? Terminez par l'étape de nettoyage.
+Le script prépare l’édition 2 sur les deux nœuds. `set image` change l’image du conteneur nommé `catalogue`. `rollout status` suit le remplacement des pods. Le manifeste demande à Kubernetes d’attendre qu’une nouvelle copie soit prête avant d’en retirer une ancienne. Relancez le transfert de port : vous devez voir **Édition 2**.
+
+**Question.** À quoi sert une vérification qui indique qu’un nouveau pod est prêt à recevoir du trafic ?

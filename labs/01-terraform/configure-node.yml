@@ -1,0 +1,33 @@
+---
+- name: Créer le dossier de configuration K3s
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    mode: '0755'
+
+- name: Vérifier si le nœud a déjà été configuré
+  ansible.builtin.stat:
+    path: /etc/rancher/k3s/.configured
+  register: configured
+
+- name: Écrire la configuration K3s
+  ansible.builtin.template:
+    src: "{{ node_role }}.yaml.j2"
+    dest: /etc/rancher/k3s/config.yaml
+    mode: '0600'
+  register: k3s_config
+  no_log: "{{ node_role == 'agent' }}"
+
+- name: Autoriser le démarrage de K3s
+  ansible.builtin.file:
+    path: /etc/rancher/k3s/.configured
+    state: touch
+    access_time: preserve
+    modification_time: preserve
+    mode: '0600'
+
+- name: Redémarrer un nœud déjà configuré si sa configuration a changé
+  ansible.builtin.command:
+    argv: [docker, restart, "{{ inventory_hostname }}"]
+  delegate_to: localhost
+  when: configured.stat.exists and k3s_config.changed

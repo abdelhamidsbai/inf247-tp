@@ -1,0 +1,4 @@
+node-name: {{ inventory_hostname }}
+server: https://{{ groups['server'][0] }}:6443
+token: {{ hostvars[groups['server'][0]].join_token.content | b64decode | trim | to_json }}
+prefer-bundled-bin: true

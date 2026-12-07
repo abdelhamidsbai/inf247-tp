@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: catalogue
 spec:
-  replicas: 1
+  replicas: 3
   selector:
     matchLabels:
       app: catalogue
@@ -19,8 +19,8 @@ spec:
     spec:
       containers:
         - name: catalogue
-          image: hopla-catalogue:1
-          imagePullPolicy: Never
+          image: docker.io/library/hopla-catalogue:1
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 80

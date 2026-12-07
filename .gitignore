@@ -7,3 +7,7 @@ crash.log
 crash.*.log
 *.auto.tfvars
 *.auto.tfvars.json
+
+/labs/01-terraform/inventory.ini
+/labs/01-terraform/kubeconfig.yaml
+/.devcontainer/devcontainer-lock.json

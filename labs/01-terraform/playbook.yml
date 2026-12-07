@@ -1,0 +1,70 @@
+---
+- name: Configurer le serveur K3s
+  hosts: server
+  gather_facts: false
+  tasks:
+    - name: Préparer la configuration du serveur
+      ansible.builtin.import_tasks: configure-node.yml
+      vars:
+        node_role: server
+
+    - name: Attendre le kubeconfig créé par K3s
+      ansible.builtin.wait_for:
+        path: /etc/rancher/k3s/k3s.yaml
+        timeout: 180
+
+    - name: Lire le kubeconfig et le jeton de rattachement
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /etc/rancher/k3s/k3s.yaml
+        - /var/lib/rancher/k3s/server/node-token
+      register: server_files
+      retries: 45
+      delay: 2
+      until: server_files is succeeded
+      no_log: true
+
+    - name: Mémoriser le jeton de rattachement en mémoire
+      ansible.builtin.set_fact:
+        join_token: "{{ server_files.results[1] }}"
+      no_log: true
+
+    - name: Écrire le kubeconfig dédié au TP
+      ansible.builtin.copy:
+        content: "{{ server_files.results[0].content | b64decode | replace('https://127.0.0.1:6443', 'https://127.0.0.1:' ~ api_port) }}"
+        dest: "{{ playbook_dir }}/kubeconfig.yaml"
+        mode: '0600'
+      delegate_to: localhost
+      no_log: true
+
+- name: Rattacher l’agent K3s
+  hosts: agent
+  gather_facts: false
+  tasks:
+    - name: Préparer la configuration de l’agent
+      ansible.builtin.import_tasks: configure-node.yml
+      vars:
+        node_role: agent
+
+- name: Vérifier que les deux nœuds sont prêts
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Attendre l’enregistrement puis l’état Ready de chaque nœud
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig
+          - "{{ playbook_dir }}/kubeconfig.yaml"
+          - wait
+          - --for=condition=Ready
+          - "node/{{ item }}"
+          - --timeout=10s
+      loop: "{{ groups['server'] + groups['agent'] }}"
+      register: node_ready
+      retries: 45
+      delay: 3
+      until: node_ready.rc == 0
+      changed_when: false

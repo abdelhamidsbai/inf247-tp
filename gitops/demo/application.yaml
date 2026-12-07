@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hopla-demo
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/abdelhamidsbai/inf247-tp.git
+    targetRevision: main
+    path: gitops/demo/workload
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: hopla-demo
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

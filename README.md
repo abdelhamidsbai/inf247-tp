@@ -1,31 +1,39 @@
-# INF247 · Travaux pratiques Hopla Market
+# INF247 · Reconstruire le catalogue de Hopla Market
 
-Deux TP du cours « Design des infrastructures virtuelles et cloud », CESI Strasbourg, promo MICSI.
+Travaux pratiques du cours « Design des infrastructures virtuelles et cloud », CESI Strasbourg, promo MICSI. Julien quitte Hopla Market. L’équipe doit pouvoir reconstruire le catalogue, le maintenir en ligne et savoir quand le cluster s’écarte de ce qui est écrit dans Git.
 
-## Avant la séance
+## Le parcours
 
-1. Sur GitHub, forkez le dépôt avec votre compte personnel.
-2. Dans votre fork, choisissez **Code › Codespaces › Create codespace on main**. Prenez la machine à 2 cœurs.
-3. Quand le terminal s'ouvre, lancez :
+| TP | Ce que vous allez faire | Ce que vous allez observer |
+| --- | --- | --- |
+| [1. Construire le cluster avec Terraform et Ansible](labs/01-terraform/README.md) | Créer un réseau et deux conteneurs, puis y configurer K3s. | Deux nœuds `Ready`. Au deuxième passage, Terraform et Ansible ne changent rien. |
+| [2. Déployer le catalogue sur Kubernetes](labs/02-kubernetes/README.md) | Créer un pod, un Deployment et un Service. | Kubernetes remplace un pod supprimé et maintient trois réplicas. |
+| [3. Réconcilier le catalogue avec GitOps](labs/03-gitops/README.md) | Installer Argo CD, déployer depuis Git et modifier le cluster à la main. | Argo CD détecte l’écart et rétablit l’état décrit dans Git. |
+
+```mermaid
+flowchart LR
+    A["Terraform<br/>réseau et conteneurs"] --> B["Ansible<br/>configuration de K3s"]
+    B --> C["Kubernetes<br/>pods et Service du catalogue"]
+    D["Git<br/>manifeste du catalogue"] --> E["Argo CD<br/>comparaison et synchronisation"]
+    E --> C
+```
+
+## Préparer votre Codespace
+
+1. Sur GitHub, forkez [le dépôt du cours](https://github.com/abdelhamidsbai/inf247-tp) avec votre compte personnel.
+2. Dans votre fork, choisissez **Code › Codespaces › Create codespace on main**. Prenez la machine à **2 cœurs / 8 Go**. Tout se fait dans le navigateur.
+3. Quand le terminal s’ouvre, placez-vous à la racine du dépôt et lancez :
 
    ```bash
-   terraform version
-   k3d version
-   kubectl version --client
-   docker info
+   bash labs/00-verifier.sh
    ```
 
-   Les trois outils affichent une version. La commande Docker doit afficher une section `Server` sans erreur.
+   Le script affiche les versions de Terraform, d’Ansible et de `kubectl`, puis `Docker répond`. Il vérifie que vous pourrez créer les conteneurs du cluster.
 
-Si le Codespace ne démarre pas, rejoignez un voisin en binôme et prévenez le formateur. Si seul Docker ne répond pas, essayez **Codespaces: Rebuild Container** depuis la palette de commandes. Si ça bloque encore, passez en binôme.
+Faites les trois TP dans le même Codespace. Si vous devez en recréer un, le [début du TP 2](labs/02-kubernetes/README.md#reprendre-dans-un-codespace-neuf) explique comment reconstruire le cluster en une commande. Si Docker ne répond plus, essayez **Codespaces: Rebuild Container**. Si le Codespace reste inutilisable, prévenez le formateur et rejoignez un voisin.
 
-GitHub Free inclut [120 heures de calcul décomptées avec un multiplicateur de 2 sur une machine à 2 cœurs, et 15 Go-mois de stockage](https://docs.github.com/fr/billing/concepts/product-billing/github-codespaces). Cela donne jusqu'à 60 heures d'utilisation sur cette machine si votre quota est intact. Arrêtez votre Codespace après la vérification, puis à la fin de la séance.
+GitHub Free inclut **120 heures-cœur et 15 Go-mois de stockage par mois**. Sur une machine à 2 cœurs, une heure de travail consomme deux heures-cœur, soit jusqu’à 60 heures si votre quota est intact. Arrêtez votre Codespace après la vérification et à la fin de la séance. [Quota Codespaces](https://docs.github.com/fr/billing/concepts/product-billing/github-codespaces)
 
-## Mardi
+## Pour le formateur
 
-| TP | Ce que vous allez observer |
-| --- | --- |
-| [1. Reconstruire le catalogue avec Terraform](labs/01-terraform/README.md) | Le plan annonce la création, le remplacement et la dérive. |
-| [2. Déployer le catalogue sur Kubernetes](labs/02-kubernetes/README.md) | Le Deployment remet un pod en service quand l'un disparaît. |
-
-Les deux TP se font dans le même Codespace. Le port 8080 sert successivement aux deux TP. Les commandes de nettoyage sont à la fin de chaque fiche.
+La [démo GitOps avec GitHub Actions et publication d’image](gitops/demo/README.md) reprend le même catalogue et le même cluster. Le contrôle automatique du dépôt vérifie le provisionnement, l’idempotence, le déploiement et la réconciliation.

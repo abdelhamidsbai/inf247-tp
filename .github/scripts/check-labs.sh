@@ -1,92 +1,150 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-terraform version
-k3d version
-kubectl version --client
-docker info --format '{{.ServerVersion}}'
-terraform fmt -check -recursive labs
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+infra="$root/labs/01-terraform"
+work=$(mktemp -d)
+image=docker.io/library/hopla-catalogue
+export KUBECONFIG="$infra/kubeconfig.yaml"
+export ANSIBLE_NOCOLOR=1
 
-# TP 1. Le plan est vérifié sous forme JSON pour éviter de dépendre de sa langue.
-(
-  cd labs/01-terraform
-  terraform init -input=false
-  terraform validate
-  terraform apply -input=false -auto-approve
-  [[ "$(curl -fsS --retry 12 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/)" == *"Édition 1"* ]]
-  terraform plan -input=false -detailed-exitcode
-
-  terraform plan -input=false -var=port=8081 -out=port.tfplan
-  terraform show -json port.tfplan | jq -e '
-    any(.resource_changes[]; .address == "docker_container.catalogue" and
-      (.change.actions | sort) == ["create", "delete"])
-  '
-
-  docker rm -f hopla-catalogue
-  terraform plan -input=false -out=derive.tfplan
-  terraform show -json derive.tfplan | jq -e '
-    any(.resource_changes[]; .address == "docker_container.catalogue" and .change.actions == ["create"])
-  '
-  terraform destroy -input=false -auto-approve
-  [[ -z "$(docker ps -a --filter name=hopla-catalogue --format '{{.Names}}')" ]]
-)
-
-# Bonus S3. Aucun identifiant AWS réel et aucun appel au service AWS.
-(
-  cd labs/01-terraform/bonus-s3
-  docker run --detach --rm --name hopla-s3 -p 127.0.0.1:5000:5000 motoserver/moto:5.1.5
-  trap 'docker stop hopla-s3 >/dev/null' EXIT
-  curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5000/ >/dev/null
-  terraform init -input=false
-  terraform validate
-  terraform apply -input=false -auto-approve
-  [[ "$(curl -fsS http://127.0.0.1:5000/)" == *"hopla-catalogue-tp"* ]]
-  terraform destroy -input=false -auto-approve
-)
-
-# TP 2. Vérifie le remplacement d'un pod et les deux éditions de la page.
-(
-  cd labs/02-kubernetes
-  forward_pid=
-  cleanup() {
-    if [[ -n "$forward_pid" ]]; then
-      kill "$forward_pid" 2>/dev/null || true
+cleanup() {
+  local result=$?
+  if (( result != 0 )); then
+    docker logs --tail 35 hopla-server 2>&1 || true
+    docker logs --tail 35 hopla-agent 2>&1 || true
+    kubectl get nodes,pods -A -o wide --request-timeout=8s || true
+    kubectl get applications -n argocd -o wide --request-timeout=8s || true
+  fi
+  for pid in "${argo_forward_pid:-}" "${git_server_pid:-}"; do
+    if [[ -n "$pid" ]]; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
     fi
-    k3d cluster delete hopla
-  }
-  k3d cluster create hopla
-  trap cleanup EXIT
-  [[ "$(kubectl config current-context)" == "k3d-hopla" ]]
+  done
+  if ! terraform -chdir="$infra" destroy -input=false -auto-approve -no-color; then
+    result=1
+  fi
+  rm -rf -- "$work"
+  exit "$result"
+}
+trap 'cleanup' EXIT
 
-  docker build -t hopla-catalogue:1 ../../app
-  docker build --build-arg CATALOGUE_VERSION=2 -t hopla-catalogue:2 ../../app
-  k3d image import hopla-catalogue:1 hopla-catalogue:2 -c hopla
-  kubectl apply --dry-run=server -f catalogue.yaml
-  kubectl apply -f catalogue.yaml
-  kubectl rollout status deployment/catalogue --timeout=120s
+cd "$root"
+bash labs/00-verifier.sh
+terraform fmt -check -recursive labs
+terraform -chdir="$infra" init -input=false -no-color
+terraform -chdir="$infra" validate -no-color
+terraform -chdir="$infra" apply -input=false -auto-approve -no-color
+terraform -chdir="$infra" plan -input=false -detailed-exitcode -no-color
 
-  check_edition() {
-    kubectl port-forward service/catalogue 8080:80 &
-    forward_pid=$!
-    [[ "$(curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/)" == *"$1"* ]]
-    kill "$forward_pid"
-    wait "$forward_pid" || true
-    forward_pid=
-  }
-  check_edition "Édition 1"
+ansible-playbook -i "$infra/inventory.ini" "$infra/playbook.yml"
+ansible-playbook -i "$infra/inventory.ini" "$infra/playbook.yml" | tee "$work/ansible-second.log"
+for host in hopla-server hopla-agent localhost; do
+  recap="^$host +: ok=[0-9]+ +changed=0 +unreachable=0 +failed=0"
+  grep -Eq "$recap" "$work/ansible-second.log"
+done
+kubectl get nodes -o json | jq -e '
+  [.items[].metadata.name] | sort == ["hopla-agent", "hopla-server"]
+'
 
-  kubectl scale deployment catalogue --replicas=3
-  kubectl rollout status deployment/catalogue --timeout=120s
-  old_pod=$(kubectl get pods -l app=catalogue -o jsonpath='{.items[0].metadata.name}')
-  kubectl delete pod "$old_pod"
-  kubectl rollout status deployment/catalogue --timeout=120s
-  kubectl wait --for=condition=Ready pods -l app=catalogue --timeout=120s
-  kubectl get pods -l app=catalogue -o json | jq -e --arg old "$old_pod" '
-    (.items | length) == 3 and all(.items[];
-      .metadata.name != $old and any(.status.conditions[]; .type == "Ready" and .status == "True"))
-  '
+# TP 2. Vérifier la différence entre un pod nu et un Deployment.
+bash labs/02-kubernetes/preparer-image.sh
+kubectl run sonde --image="$image:1"
+kubectl wait pod/sonde --for=condition=Ready --timeout=120s
+kubectl delete pod sonde
+[[ -z "$(kubectl get pod sonde --ignore-not-found -o name)" ]]
 
-  kubectl set image deployment/catalogue catalogue=hopla-catalogue:2
-  kubectl rollout status deployment/catalogue --timeout=120s
-  check_edition "Édition 2"
-)
+kubectl create deployment catalogue --image="$image:1" --port=80
+kubectl expose deployment catalogue --port=80 --target-port=80
+kubectl rollout status deployment/catalogue --timeout=150s
+kubectl scale deployment catalogue --replicas=3
+kubectl rollout status deployment/catalogue --timeout=150s
+old=$(kubectl get pods -l app=catalogue -o jsonpath='{.items[0].metadata.name}')
+kubectl delete pod "$old"
+kubectl rollout status deployment/catalogue --timeout=150s
+kubectl get pods -l app=catalogue -o json | jq -e --arg old "$old" '
+  (.items | length) == 3 and all(.items[];
+    .metadata.name != $old and any(.status.conditions[]; .type == "Ready" and .status == "True"))
+'
+
+kubectl delete deployment,service catalogue
+kubectl apply --dry-run=server -k labs/02-kubernetes
+kubectl apply -k labs/02-kubernetes
+kubectl rollout status deployment/catalogue --timeout=150s
+
+check_page() {
+  local expected=$1
+  (
+    kubectl port-forward service/catalogue 8080:80 > "$work/forward.log" 2>&1 &
+    pid=$!
+    trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+    [[ "$(curl -fsS --retry 25 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/)" == *"$expected"* ]]
+  )
+}
+check_page 'Édition 1'
+bash labs/02-kubernetes/preparer-image.sh 2
+kubectl set image deployment/catalogue "catalogue=$image:2"
+kubectl rollout status deployment/catalogue --timeout=150s
+check_page 'Édition 2'
+kubectl delete -k labs/02-kubernetes
+
+# Servir les manifestes de cette révision sur le réseau de test, avant tout push.
+git init -q -b main "$work/source"
+mkdir -p "$work/source/labs" "$work/source/gitops/demo"
+cp -R labs/02-kubernetes "$work/source/labs/"
+cp -R gitops/demo/workload "$work/source/gitops/demo/"
+git -C "$work/source" add .
+git -C "$work/source" -c user.name=CI -c user.email=ci@example.invalid commit -qm 'Manifestes à tester'
+git clone -q --bare "$work/source" "$work/inf247.git"
+git_gateway=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' hopla)
+git daemon --reuseaddr --export-all --base-path="$work" --listen="$git_gateway" --port=9418 "$work" &
+git_server_pid=$!
+git_url="git://$git_gateway:9418/inf247.git"
+
+# TP 3. Installer Argo CD, constater la dérive, puis lancer une synchro manuelle.
+kubectl apply -f gitops/argocd/namespace.yaml
+kubectl apply --server-side --force-conflicts -k gitops/argocd
+kubectl rollout status -n argocd deployment/argocd-server --timeout=240s
+kubectl rollout status -n argocd deployment/argocd-repo-server --timeout=240s
+kubectl rollout status -n argocd statefulset/argocd-application-controller --timeout=240s
+
+# Appeler la même API que le bouton Sync de l'interface.
+kubectl port-forward -n argocd svc/argocd-server 8443:443 > "$work/argocd-forward.log" 2>&1 &
+argo_forward_pid=$!
+argo_api=https://127.0.0.1:8443
+password=$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)
+token=$(jq -nc --arg password "$password" '{username:"admin", password:$password}' |
+  curl -kfsS --retry 10 --retry-all-errors --retry-delay 1 -H 'Content-Type: application/json' \
+    --data-binary @- "$argo_api/api/v1/session" | jq -er .token)
+unset password
+
+kubectl create --dry-run=client -f labs/03-gitops/application.yaml -o json |
+  jq --arg url "$git_url" '.spec.source.repoURL = $url' |
+  kubectl apply -f -
+
+for i in 1 2; do
+  if (( i == 2 )); then
+    kubectl scale -n hopla-gitops deployment catalogue --replicas=1
+  fi
+  kubectl wait -n argocd application/hopla-etudiant --for=jsonpath='{.status.sync.status}'=OutOfSync --timeout=150s
+  curl -kfsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    -d '{}' "$argo_api/api/v1/applications/hopla-etudiant/sync" >/dev/null
+  kubectl wait -n argocd application/hopla-etudiant --for=jsonpath='{.status.operationState.phase}'=Succeeded --timeout=150s
+  kubectl wait -n argocd application/hopla-etudiant --for=jsonpath='{.status.sync.status}'=Synced --timeout=150s
+  kubectl rollout status -n hopla-gitops deployment/catalogue --timeout=150s
+  kubectl get -n hopla-gitops deployment catalogue -o json |
+    jq -e '.spec.replicas == 3 and .status.readyReplicas == 3'
+done
+kubectl delete -n argocd application hopla-etudiant
+kubectl delete namespace hopla-gitops
+
+# Démo formateur. Vérifier que le manifeste a trois réplicas et que selfHeal agit.
+kubectl create --dry-run=client -f gitops/demo/application.yaml -o json |
+  jq --arg url "$git_url" '.spec.source.repoURL = $url' |
+  kubectl apply -f -
+kubectl wait -n argocd application/hopla-demo --for=jsonpath='{.status.sync.status}'=Synced --timeout=150s
+kubectl rollout status -n hopla-demo deployment/catalogue --timeout=150s
+kubectl scale -n hopla-demo deployment catalogue --replicas=1
+kubectl wait -n hopla-demo deployment/catalogue --for=jsonpath='{.spec.replicas}'=3 --timeout=150s
+kubectl rollout status -n hopla-demo deployment/catalogue --timeout=150s

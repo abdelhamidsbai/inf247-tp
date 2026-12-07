@@ -2,8 +2,8 @@
 set -euo pipefail
 
 terraform_version=1.13.5
-k3d_version=v5.8.3
-kubectl_version=v1.31.5
+kubectl_version=v1.34.13
+ansible_requirements=$1
 
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
@@ -33,16 +33,8 @@ download "$kubectl_url" kubectl
 download "$kubectl_url.sha256" kubectl.sha256
 printf '%s  kubectl\n' "$(cat kubectl.sha256)" | sha256sum --check
 
-k3d_binary="k3d-linux-$arch"
-k3d_url="https://github.com/k3d-io/k3d/releases/download/$k3d_version"
-download "$k3d_url/$k3d_binary" "$k3d_binary"
-download "$k3d_url/checksums.txt" k3d_checksums.txt
-awk -v file="$k3d_binary" '
-  { path = $2; sub(/^\*/, "", path); sub(/^.*\//, "", path) }
-  path == file { print $1 "  " file; found=1 }
-  END { if (!found) exit 1 }
-' k3d_checksums.txt > k3d.sha256
-sha256sum --check k3d.sha256
-
 install -m 0755 terraform kubectl /usr/local/bin/
-install -m 0755 "$k3d_binary" /usr/local/bin/k3d
+
+python3 -m venv /opt/inf247-ansible
+/opt/inf247-ansible/bin/pip install --no-cache-dir ansible-core==2.20.7
+/opt/inf247-ansible/bin/ansible-galaxy collection install -r "$ansible_requirements" -p /opt/inf247-collections

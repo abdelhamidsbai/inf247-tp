@@ -1,0 +1,8 @@
+node-name: {{ inventory_hostname }}
+tls-san:
+  - 127.0.0.1
+disable:
+  - traefik
+  - servicelb
+flannel-backend: host-gw
+prefer-bundled-bin: true

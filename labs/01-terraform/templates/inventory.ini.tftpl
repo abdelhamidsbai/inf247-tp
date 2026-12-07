@@ -1,0 +1,10 @@
+[server]
+${nodes.server}
+
+[agent]
+${nodes.agent}
+
+[all:vars]
+ansible_connection=community.docker.docker
+ansible_python_interpreter=/usr/bin/python3
+api_port=${api_port}

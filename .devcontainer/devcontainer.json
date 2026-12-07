@@ -8,9 +8,10 @@
     }
   },
   "remoteUser": "vscode",
-  "forwardPorts": [8080],
+  "forwardPorts": [8080, 8443],
   "portsAttributes": {
-    "8080": { "label": "Catalogue Hopla", "onAutoForward": "notify" }
+    "8080": { "label": "Catalogue Hopla", "onAutoForward": "notify" },
+    "8443": { "label": "Argo CD", "protocol": "https", "onAutoForward": "notify" }
   },
   "hostRequirements": { "cpus": 2, "memory": "8gb" }
 }
