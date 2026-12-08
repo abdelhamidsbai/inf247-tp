@@ -14,14 +14,19 @@ cleanup() {
     docker logs --tail 35 hopla-server 2>&1 || true
     docker logs --tail 35 hopla-agent 2>&1 || true
     kubectl get nodes,pods -A -o wide --request-timeout=8s || true
-    kubectl get applications -n argocd -o wide --request-timeout=8s || true
+    kubectl get applications -n argocd -o json --request-timeout=8s | jq -r '
+      .items[] | "\(.metadata.name): \(.status.sync.status // "sans état")",
+      (.status.conditions[]? | "  \(.type): \(.message)"),
+      (.status.operationState.message // empty)
+    ' || true
+    kubectl logs -n argocd pod/hopla-ci-git --tail=15 --request-timeout=8s || true
+    kubectl logs -n argocd statefulset/argocd-application-controller --tail=25 --request-timeout=8s || true
+    kubectl logs -n argocd deployment/argocd-repo-server --tail=25 --request-timeout=8s || true
   fi
-  for pid in "${argo_forward_pid:-}" "${git_server_pid:-}"; do
-    if [[ -n "$pid" ]]; then
-      kill "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-    fi
-  done
+  if [[ -n "${argo_forward_pid:-}" ]]; then
+    kill "$argo_forward_pid" 2>/dev/null || true
+    wait "$argo_forward_pid" 2>/dev/null || true
+  fi
   if ! terraform -chdir="$infra" destroy -input=false -auto-approve -no-color; then
     result=1
   fi
@@ -89,7 +94,7 @@ kubectl rollout status deployment/catalogue --timeout=150s
 check_page 'Édition 2'
 kubectl delete -k labs/02-kubernetes
 
-# Servir les manifestes de cette révision sur le réseau de test, avant tout push.
+# Préparer un dépôt Git local qui contient les manifestes de cette révision.
 git init -q -b main "$work/source"
 mkdir -p "$work/source/labs" "$work/source/gitops/demo"
 cp -R labs/02-kubernetes "$work/source/labs/"
@@ -97,17 +102,55 @@ cp -R gitops/demo/workload "$work/source/gitops/demo/"
 git -C "$work/source" add .
 git -C "$work/source" -c user.name=CI -c user.email=ci@example.invalid commit -qm 'Manifestes à tester'
 git clone -q --bare "$work/source" "$work/inf247.git"
-git_gateway=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' hopla)
-git daemon --reuseaddr --export-all --base-path="$work" --listen="$git_gateway" --port=9418 "$work" &
-git_server_pid=$!
-git_url="git://$git_gateway:9418/inf247.git"
+tar -czf "$work/repo.tar.gz" -C "$work" inf247.git
 
 # TP 3. Installer Argo CD, constater la dérive, puis lancer une synchro manuelle.
 kubectl apply -f gitops/argocd/namespace.yaml
 kubectl apply --server-side --force-conflicts -k gitops/argocd
+
+# Servir le dépôt depuis Kubernetes pour que le test ne dépende pas du réseau Docker de l’hôte.
+git_image=$(kubectl -n argocd get deployment argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].image}')
+kubectl -n argocd create configmap hopla-ci-repository --from-file="$work/repo.tar.gz"
+kubectl apply -f - <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hopla-ci-git
+  namespace: argocd
+  labels:
+    app: hopla-ci-git
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: git
+      image: $git_image
+      command: ["/bin/sh", "-ec"]
+      args:
+        - |
+          mkdir -p /tmp/repos
+          tar -xzf /fixture/repo.tar.gz -C /tmp/repos
+          exec git daemon --export-all --strict-paths --base-path=/tmp/repos /tmp/repos/inf247.git
+      ports:
+        - containerPort: 9418
+      readinessProbe:
+        tcpSocket:
+          port: 9418
+      volumeMounts:
+        - name: repository
+          mountPath: /fixture
+          readOnly: true
+  volumes:
+    - name: repository
+      configMap:
+        name: hopla-ci-repository
+EOF
+kubectl -n argocd expose pod hopla-ci-git --port=9418
 kubectl rollout status -n argocd deployment/argocd-server --timeout=240s
 kubectl rollout status -n argocd deployment/argocd-repo-server --timeout=240s
 kubectl rollout status -n argocd statefulset/argocd-application-controller --timeout=240s
+kubectl -n argocd wait pod/hopla-ci-git --for=condition=Ready --timeout=120s
+git_url=git://hopla-ci-git.argocd.svc.cluster.local:9418/inf247.git
+timeout 20s kubectl -n argocd exec deployment/argocd-repo-server -- git ls-remote --exit-code "$git_url" HEAD
 
 # Appeler la même API que le bouton Sync de l'interface.
 kubectl port-forward -n argocd svc/argocd-server 8443:443 > "$work/argocd-forward.log" 2>&1 &
