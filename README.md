@@ -20,8 +20,11 @@ flowchart LR
 
 ## Préparer votre Codespace
 
-1. Sur GitHub, forkez [le dépôt du cours](https://github.com/abdelhamidsbai/inf247-tp) avec votre compte personnel.
-2. Dans votre fork, choisissez **Code › Codespaces › Create codespace on main**. Prenez la machine à **2 cœurs / 8 Go**. Tout se fait dans le navigateur.
+1. Connectez-vous à GitHub avec votre compte personnel, puis ouvrez le dépôt du cours dans Codespaces. Vous pouvez faire les TP directement depuis ce dépôt, sans créer de fork.
+
+   [![Ouvrir dans GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/abdelhamidsbai/inf247-tp)
+
+2. Choisissez la machine à **2 cœurs / 8 Go**, puis cliquez sur **Create codespace**. Tout se fait dans le navigateur.
 3. Quand le terminal s’ouvre, placez-vous à la racine du dépôt et lancez :
 
    ```bash
